@@ -36,6 +36,8 @@ func TestAdd(t *testing.T) {
 			IP: &flowpb.IP{Destination: "192.0.2.1"}, L4: tcp(443, true, false)}, "pod:a/Deployment/x|fqdn:example.com|443/TCP"},
 		{"world by address", &flowpb.Flow{Verdict: flowpb.Verdict_FORWARDED, Source: pod("a", "x"), Destination: world,
 			IP: &flowpb.IP{Destination: "2001:db8::1"}, L4: tcp(443, true, false)}, "pod:a/Deployment/x|cidr:2001:db8::1/128|443/TCP"},
+		{"http response marked as not a reply", &flowpb.Flow{Verdict: flowpb.Verdict_FORWARDED, IsReply: wrapperspb.Bool(false), Source: pod("a", "y"), Destination: pod("a", "x"),
+			L4: tcp(80, false, true), L7: &flowpb.Layer7{Type: flowpb.L7FlowType_RESPONSE, Record: &flowpb.Layer7_Http{Http: &flowpb.HTTP{Code: 200}}}}, ""},
 		{"world client", &flowpb.Flow{Verdict: flowpb.Verdict_FORWARDED, Source: world, Destination: pod("a", "x"),
 			IP: &flowpb.IP{Source: "192.0.2.9"}, L4: tcp(8080, true, false)}, "entity:world|pod:a/Deployment/x|8080/TCP"},
 	}
@@ -74,5 +76,32 @@ func TestWorkloadWithoutOwner(t *testing.T) {
 	pb, _ := peerOf(b, "", false)
 	if pa.Key() != pb.Key() || pa.Workload != "Labels/app=x" {
 		t.Errorf("pods of one workload split: %s, %s", pa.Key(), pb.Key())
+	}
+}
+
+func TestHTTPRequests(t *testing.T) {
+	g := New()
+	req := func(method, url string) *flowpb.Flow {
+		return &flowpb.Flow{Verdict: flowpb.Verdict_FORWARDED, Source: pod("a", "x"), Destination: pod("a", "y"), L4: tcp(80, false, false),
+			L7: &flowpb.Layer7{Type: flowpb.L7FlowType_REQUEST, Record: &flowpb.Layer7_Http{Http: &flowpb.HTTP{Method: method, Url: url}}}}
+	}
+	g.Add(req("get", "http://y/items?page=2"))
+	g.Add(req("GET", "http://y/items"))
+	g.Add(req("POST", "http://y"))
+	edges := g.Edges()
+	if len(edges) != 1 {
+		t.Fatalf("%d edges, want 1", len(edges))
+	}
+	want := map[string]HTTPRequest{
+		"GET /items": {Method: "GET", Path: "/items", Query: true},
+		"POST /":     {Method: "POST", Path: "/"},
+	}
+	if len(edges[0].HTTP) != len(want) {
+		t.Fatalf("HTTP = %v", edges[0].HTTP)
+	}
+	for k, v := range want {
+		if edges[0].HTTP[k] != v {
+			t.Errorf("%s = %+v, want %+v", k, edges[0].HTTP[k], v)
+		}
 	}
 }

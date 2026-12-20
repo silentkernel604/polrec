@@ -158,6 +158,8 @@ func generateCmd() *cobra.Command {
 	f.StringSliceVarP(&opt.Namespaces, "namespace", "n", nil, "write policies only for these namespaces (repeatable, default all)")
 	f.StringSliceVar(&opt.Exclude, "exclude-namespace", []string{"kube-system"}, "never write policies for these namespaces")
 	f.StringVar(&opt.Prefix, "prefix", "polrec-", "start of every policy name")
+	f.BoolVar(&opt.HTTP, "l7-http", true, "add HTTP method and path rules where Hubble saw HTTP requests")
+	f.IntVar(&opt.MaxHTTPRules, "max-http-rules", 20, "HTTP rules per peer and port before falling back to methods only")
 	f.StringVarP(&outDir, "output-dir", "o", "", "write one file per policy here instead of to stdout")
 	f.BoolVarP(&verbose, "verbose", "v", false, "also list every observed connection")
 	return cmd
@@ -180,6 +182,14 @@ func report(g *graph.Graph, res policy.Result, verbose bool) {
 		fmt.Fprintln(e, "\nconnections:")
 		for _, edge := range g.Edges() {
 			fmt.Fprintf(e, "  %s -> %s %s (%d flows)\n", edge.Src, edge.Dst, edge.Port, edge.Flows)
+			keys := make([]string, 0, len(edge.HTTP))
+			for k := range edge.HTTP {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				fmt.Fprintf(e, "      %s\n", k)
+			}
 		}
 	}
 	if len(res.Warnings) > 0 {

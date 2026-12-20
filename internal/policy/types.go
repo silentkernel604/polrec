@@ -66,7 +66,15 @@ type PortProtocol struct {
 
 // L7Rules holds application-level rules.
 type L7Rules struct {
-	DNS []DNSRule `yaml:"dns,omitempty"`
+	HTTP []HTTPRule `yaml:"http,omitempty"`
+	DNS  []DNSRule  `yaml:"dns,omitempty"`
+}
+
+// HTTPRule allows requests whose method and path match. Both are regular
+// expressions that must match the whole value; the path includes the query.
+type HTTPRule struct {
+	Method string `yaml:"method,omitempty"`
+	Path   string `yaml:"path,omitempty"`
 }
 
 // DNSRule allows DNS lookups through Cilium's DNS proxy.

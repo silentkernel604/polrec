@@ -21,6 +21,11 @@ type Options struct {
 	Exclude []string
 	// Prefix starts every policy name.
 	Prefix string
+	// HTTP adds HTTP method and path rules to ingress ports where Hubble
+	// saw HTTP requests.
+	HTTP bool
+	// MaxHTTPRules per peer and port; beyond it only methods are allowed.
+	MaxHTTPRules int
 }
 
 // Warning explains something a reader must check in the result.
@@ -50,6 +55,7 @@ type subject struct {
 type peerPorts struct {
 	peer  graph.Peer
 	ports map[string]graph.Port
+	http  map[string]map[string]graph.HTTPRequest // by port
 }
 
 // Generate builds one CiliumNetworkPolicy per workload in scope. Each
@@ -70,13 +76,14 @@ func Generate(g *graph.Graph, opt Options) Result {
 		}
 		return s
 	}
-	add := func(m map[string]*peerPorts, peer graph.Peer, port graph.Port) {
+	add := func(m map[string]*peerPorts, peer graph.Peer, port graph.Port) *peerPorts {
 		pp, ok := m[peer.Key()]
 		if !ok {
-			pp = &peerPorts{peer: peer, ports: map[string]graph.Port{}}
+			pp = &peerPorts{peer: peer, ports: map[string]graph.Port{}, http: map[string]map[string]graph.HTTPRequest{}}
 			m[peer.Key()] = pp
 		}
 		pp.ports[port.String()] = port
+		return pp
 	}
 	for _, e := range edges {
 		if e.Src.Kind == graph.Pod && inScope(e.Src.Namespace, opt) {
@@ -87,7 +94,18 @@ func Generate(g *graph.Graph, opt Options) Result {
 			}
 		}
 		if e.Dst.Kind == graph.Pod && inScope(e.Dst.Namespace, opt) {
-			add(get(e.Dst).ingress, e.Src, e.Port)
+			pp := add(get(e.Dst).ingress, e.Src, e.Port)
+			if opt.HTTP && len(e.HTTP) > 0 {
+				reqs := pp.http[e.Port.String()]
+				if reqs == nil {
+					reqs = map[string]graph.HTTPRequest{}
+					pp.http[e.Port.String()] = reqs
+				}
+				for k, r := range e.HTTP {
+					r.Query = r.Query || reqs[k].Query
+					reqs[k] = r
+				}
+			}
 		}
 	}
 
@@ -123,7 +141,12 @@ func Generate(g *graph.Graph, opt Options) Result {
 			},
 		}
 		for _, pp := range sorted(s.ingress) {
-			cnp.Spec.Ingress = append(cnp.Spec.Ingress, ingressRule(pp, s.peer.Namespace, selectors))
+			rule, collapsed := ingressRule(pp, s.peer.Namespace, selectors, opt.MaxHTTPRules)
+			for _, port := range collapsed {
+				res.Warnings = append(res.Warnings, Warning{s.peer.String(), fmt.Sprintf(
+					"more than %d HTTP paths from %s on %s: allowed by method only", opt.MaxHTTPRules, pp.peer, port)})
+			}
+			cnp.Spec.Ingress = append(cnp.Spec.Ingress, rule)
 		}
 		cnp.Spec.Ingress = mergeIngressEntities(cnp.Spec.Ingress)
 		usesFQDN := false
@@ -248,7 +271,7 @@ func peerSelector(p graph.Peer, policyNS string, selectors map[string]map[string
 	return Selector{MatchLabels: m}
 }
 
-func ingressRule(pp *peerPorts, ns string, selectors map[string]map[string]string) IngressRule {
+func ingressRule(pp *peerPorts, ns string, selectors map[string]map[string]string, maxHTTP int) (IngressRule, []string) {
 	var r IngressRule
 	switch pp.peer.Kind {
 	case graph.Pod:
@@ -256,8 +279,20 @@ func ingressRule(pp *peerPorts, ns string, selectors map[string]map[string]strin
 	default:
 		r.FromEntities = []string{pp.peer.Name}
 	}
-	r.ToPorts = []PortRule{{Ports: portList(pp.ports, nil)}}
-	return r
+	if plain := portList(pp.ports, func(p string) bool { return len(pp.http[p]) == 0 }); len(plain) > 0 {
+		r.ToPorts = append(r.ToPorts, PortRule{Ports: plain})
+	}
+	// Each HTTP port gets its own L7 rules.
+	var collapsed []string
+	for _, port := range portList(pp.ports, func(p string) bool { return len(pp.http[p]) > 0 }) {
+		key := port.Port + "/" + port.Protocol
+		rules, all := httpRules(pp.http[key], maxHTTP)
+		if !all {
+			collapsed = append(collapsed, key)
+		}
+		r.ToPorts = append(r.ToPorts, PortRule{Ports: []PortProtocol{port}, Rules: &L7Rules{HTTP: rules}})
+	}
+	return r, collapsed
 }
 
 func egressRule(pp *peerPorts, ns string, selectors map[string]map[string]string, usesFQDN bool) (EgressRule, bool) {
@@ -393,7 +428,7 @@ func portsKey(rules []PortRule) string {
 			b.WriteString(p.Port + "/" + p.Protocol + ",")
 		}
 		if r.Rules != nil {
-			b.WriteString("l7;")
+			fmt.Fprintf(&b, "%v", *r.Rules)
 		}
 		b.WriteString("|")
 	}

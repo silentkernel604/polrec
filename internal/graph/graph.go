@@ -4,6 +4,7 @@ package graph
 
 import (
 	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,16 @@ type Edge struct {
 	Src, Dst Peer
 	Port     Port
 	Flows    int
+	// HTTP holds the requests seen on this connection, by "METHOD path".
+	// It is empty unless Cilium's proxy reported HTTP for the port.
+	HTTP map[string]HTTPRequest
+}
+
+// HTTPRequest is one method and path seen, without the query string.
+type HTTPRequest struct {
+	Method string
+	Path   string // as sent, still percent-encoded
+	Query  bool   // some requests carried a query string
 }
 
 // Stats counts what happened to the flows given to the graph.
@@ -147,14 +158,41 @@ func (g *Graph) Add(f *flowpb.Flow) {
 		dsts = append(dsts, dst)
 	}
 	g.Stats.Used++
+	req, isHTTP := httpRequest(f)
 	for _, dst := range dsts {
 		key := src.Key() + "|" + dst.Key() + "|" + port.String()
-		if e, ok := g.edges[key]; ok {
+		e, ok := g.edges[key]
+		if ok {
 			e.Flows++
-			continue
+		} else {
+			e = &Edge{Src: src, Dst: dst, Port: port, Flows: 1}
+			g.edges[key] = e
 		}
-		g.edges[key] = &Edge{Src: src, Dst: dst, Port: port, Flows: 1}
+		if isHTTP {
+			if e.HTTP == nil {
+				e.HTTP = map[string]HTTPRequest{}
+			}
+			k := req.Method + " " + req.Path
+			req.Query = req.Query || e.HTTP[k].Query
+			e.HTTP[k] = req
+		}
 	}
+}
+
+// httpRequest returns the request of an HTTP request flow.
+func httpRequest(f *flowpb.Flow) (HTTPRequest, bool) {
+	h := f.GetL7().GetHttp()
+	if h == nil || f.GetL7().GetType() != flowpb.L7FlowType_REQUEST || h.GetMethod() == "" {
+		return HTTPRequest{}, false
+	}
+	req := HTTPRequest{Method: strings.ToUpper(h.GetMethod()), Path: "/"}
+	if u, err := url.Parse(h.GetUrl()); err == nil {
+		if p := u.EscapedPath(); p != "" {
+			req.Path = p
+		}
+		req.Query = u.RawQuery != ""
+	}
+	return req, true
 }
 
 // Edges returns all edges in a stable order.
@@ -177,11 +215,12 @@ func (g *Graph) Edges() []*Edge {
 }
 
 func isReply(f *flowpb.Flow) bool {
-	if r := f.GetIsReply(); r != nil {
-		return r.GetValue()
-	}
+	// An L7 response comes from the server, whatever is_reply says.
 	if l7 := f.GetL7(); l7 != nil && l7.GetType() == flowpb.L7FlowType_RESPONSE {
 		return true
+	}
+	if r := f.GetIsReply(); r != nil {
+		return r.GetValue()
 	}
 	// Direction unknown: a SYN-ACK is always the server answering.
 	flags := f.GetL4().GetTCP().GetFlags()

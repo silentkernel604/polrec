@@ -33,8 +33,35 @@ For each workload (Deployment, StatefulSet, DaemonSet, ...) in scope:
 | Client outside the cluster | `fromEntities: [world]` |
 | External destination with a DNS name | `toFQDNs` `matchName`, plus a DNS proxy rule on the workload's DNS egress |
 | External destination without a name | `toCIDR` with the single address |
+| HTTP or gRPC requests seen on a port | `rules.http` with methods and generalized paths (see below) |
 
 Selectors use one well-known label (`app.kubernetes.io/name`, `app`, `k8s-app`, `name`) when it selects only that workload, otherwise all of its stable labels. Labels that change between pods or rollouts, such as `pod-template-hash`, are never used. DNS over UDP also allows DNS over TCP, which resolvers use for large answers.
+
+### HTTP rules
+
+Where Hubble saw HTTP requests on a port, the ingress rule for that peer and port also lists the methods and paths it used:
+
+```yaml
+toPorts:
+  - ports:
+      - port: "8080"
+        protocol: TCP
+    rules:
+      http:
+        - method: GET
+          path: /product/[^/]+     # seen: /product/OLJCESPC7Z, /product/66VCHSJNUP
+        - method: GET
+          path: /cart(\?.*)?       # seen with a query string
+        - method: POST
+          path: /hipstershop\.CartService/GetCart   # gRPC works the same way
+```
+
+- Path segments that look like IDs (numbers, UUIDs, hex, product codes) become `[^/]+`. Everything else is matched literally.
+- Cilium matches a path rule against the whole request target, including the query string. Paths seen with a query string therefore end in `(\?.*)?`.
+- Above `--max-http-rules` (20) patterns for one peer and port, the rule allows only the methods, and a warning says so.
+- Hubble only sees HTTP on ports where L7 visibility is on, so all other ports stay L3/L4. In the lab, `hack/http-visibility.yaml` turns it on for Online Boutique's ports. Turn HTTP rules off with `--l7-http=false`.
+
+**Delete the DNS and HTTP visibility policies before you enforce.** They allow all traffic, and Cilium combines policies by adding up what they allow.
 
 Flows that are replies, drops, ICMP, or between unknown endpoints are skipped. The summary on stderr counts each reason. `kube-system` gets no policies unless you change `--exclude-namespace`.
 
@@ -51,7 +78,7 @@ Flows that are replies, drops, ICMP, or between unknown endpoints are skipped. T
 - **Directions without traffic stay open.** A workload with no observed egress gets no egress section, so its egress is not restricted.
 - External IPs without DNS names (`toCIDR`) break when the IP changes.
 - A selector is checked only against workloads seen in the flows, so an unseen workload with the same labels is also selected.
-- Policies are L3/L4 (plus DNS). HTTP-level rules are not generated.
+- HTTP rules cover only requests seen during recording, so an endpoint that was never called gets a 403 from Cilium's proxy.
 
 ## Detect and respond with Tetragon
 

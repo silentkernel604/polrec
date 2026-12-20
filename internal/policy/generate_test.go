@@ -35,7 +35,7 @@ func load(t *testing.T) *graph.Graph {
 }
 
 func defaults() policy.Options {
-	return policy.Options{Exclude: []string{"kube-system"}, Prefix: "polrec-"}
+	return policy.Options{Exclude: []string{"kube-system"}, Prefix: "polrec-", HTTP: true, MaxHTTPRules: 20}
 }
 
 func TestGolden(t *testing.T) {
@@ -112,5 +112,24 @@ func TestScopeAndSelectors(t *testing.T) {
 	// Only app is needed when it is unique.
 	if sel := byName["polrec-frontend"].Spec.EndpointSelector.MatchLabels; len(sel) != 1 || sel["app"] != "frontend" {
 		t.Errorf("frontend selector = %v", sel)
+	}
+}
+
+// The lab's visibility policies must also be valid.
+func TestLabPolicies(t *testing.T) {
+	for _, path := range []string{"../../hack/dns-visibility.yaml", "../../hack/http-visibility.yaml"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cnp ciliumv2.CiliumNetworkPolicy
+		if err := yaml.UnmarshalStrict(b, &cnp); err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		cnp.Namespace = "shop"
+		if _, err := cnp.Parse(slog.New(slog.NewTextHandler(io.Discard, nil)), "default"); err != nil {
+			t.Errorf("%s: rejected by Cilium: %v", path, err)
+		}
 	}
 }

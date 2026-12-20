@@ -1,0 +1,33 @@
+# Sends HTTP and gRPC requests on Online Boutique's service ports through
+# Cilium's proxy, so Hubble reports method and path. Allows everything:
+# delete it (and dns-visibility) before enforcing the generated policies.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: http-visibility
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities:
+        - all
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+            - port: "7070"
+              protocol: TCP
+            - port: "7000"
+              protocol: TCP
+            - port: "5050"
+              protocol: TCP
+            - port: "3550"
+              protocol: TCP
+            - port: "50051"
+              protocol: TCP
+            - port: "9555"
+              protocol: TCP
+          rules:
+            http:
+              - {}
+    - fromEntities:
+        - all

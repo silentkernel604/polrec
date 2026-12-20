@@ -40,6 +40,12 @@ spec:
         - ports:
             - port: "7070"
               protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: /hipstershop\.CartService/AddItem
+              - method: POST
+                path: /hipstershop\.CartService/GetCart
   egress:
     - toEndpoints:
         - matchLabels:
@@ -116,6 +122,16 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: /
+              - method: POST
+                path: /cart
+              - method: GET
+                path: /cart(\?.*)?
+              - method: GET
+                path: /product/[^/]+
   egress:
     - toEntities:
         - kube-apiserver

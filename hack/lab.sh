@@ -26,7 +26,7 @@ up)
 demo)
   kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n "$NS" apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/main/release/kubernetes-manifests.yaml
-  kubectl -n "$NS" apply -f dns-visibility.yaml
+  kubectl -n "$NS" apply -f dns-visibility.yaml -f http-visibility.yaml
   kubectl -n "$NS" wait --for=condition=available deployment --all --timeout=10m
   # Pods started before the DNS policy keep cached answers; restart them
   # so that every lookup goes through the DNS proxy.
@@ -38,6 +38,9 @@ The load generator now drives traffic. In another terminal:
 Then record and generate:
   go run ./cmd/polrec record -n $NS --duration 10m -o flows.jsonl
   go run ./cmd/polrec generate -f flows.jsonl -n $NS -o policies/ -v
+Before enforcing the generated policies, delete the visibility policies,
+which allow everything:
+  kubectl -n $NS delete cnp dns-visibility http-visibility
 MSG
   ;;
 tetragon)
