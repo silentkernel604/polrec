@@ -1,0 +1,23 @@
+# Sends the namespace's DNS lookups through Cilium's DNS proxy, so Hubble
+# learns which names external IPs belong to. Without it, polrec can only
+# allow external destinations by IP address. Egress stays fully open.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: dns-visibility
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEntities:
+        - all

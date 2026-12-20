@@ -1,0 +1,225 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-loadgenerator
+  namespace: loadtest
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for Deployment/loadgenerator
+  endpointSelector:
+    matchLabels:
+      app: loadgenerator
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app: frontend
+            k8s:io.kubernetes.pod.namespace: shop
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-cartservice
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for Deployment/cartservice
+  endpointSelector:
+    matchLabels:
+      app: cartservice
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: frontend
+      toPorts:
+        - ports:
+            - port: "7070"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app: redis
+            role: master
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-currencyservice
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for Deployment/currencyservice
+  endpointSelector:
+    matchLabels:
+      app: currencyservice
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: frontend
+      toPorts:
+        - ports:
+            - port: "7000"
+              protocol: TCP
+  egress:
+    - toCIDR:
+        - 203.0.113.10/32
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s-app: kube-dns
+            k8s:io.kubernetes.pod.namespace: kube-system
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: TCP
+            - port: "53"
+              protocol: UDP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-frontend
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for Deployment/frontend
+  endpointSelector:
+    matchLabels:
+      app: frontend
+  ingress:
+    - fromEntities:
+        - host
+        - world
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app: loadgenerator
+            k8s:io.kubernetes.pod.namespace: loadtest
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app: cartservice
+      toPorts:
+        - ports:
+            - port: "7070"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app: currencyservice
+      toPorts:
+        - ports:
+            - port: "7000"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-paymentservice
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for Deployment/paymentservice
+  endpointSelector:
+    matchLabels:
+      app: paymentservice
+  egress:
+    - toFQDNs:
+        - matchName: api.stripe.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s-app: kube-dns
+            k8s:io.kubernetes.pod.namespace: kube-system
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: TCP
+            - port: "53"
+              protocol: UDP
+          rules:
+            dns:
+              - matchPattern: '*'
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-redis-master
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for StatefulSet/redis-master
+  endpointSelector:
+    matchLabels:
+      app: redis
+      role: master
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: cartservice
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app: redis
+            role: replica
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: polrec-redis-replica
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: polrec
+spec:
+  description: Traffic observed by Hubble for StatefulSet/redis-replica
+  endpointSelector:
+    matchLabels:
+      app: redis
+      role: replica
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app: redis
+            role: master
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
