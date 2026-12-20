@@ -1,6 +1,6 @@
 # polrec
 
-Recommends least-privilege **CiliumNetworkPolicies** from the traffic Hubble actually observes in your cluster.
+Recommends least-privilege **CiliumNetworkPolicies** from the traffic Hubble actually observes in your cluster, and quarantines pods that Tetragon catches misbehaving.
 
 Writing network policies by hand is where most clusters stall: nobody knows every connection their services make, and one missing rule breaks production. polrec watches real traffic and writes one policy per workload that allows exactly what it saw.
 
@@ -53,11 +53,46 @@ Flows that are replies, drops, ICMP, or between unknown endpoints are skipped. T
 - A selector is checked only against workloads seen in the flows, so an unseen workload with the same labels is also selected.
 - Policies are L3/L4 (plus DNS). HTTP-level rules are not generated.
 
+## Detect and respond with Tetragon
+
+`polrec respond` watches Tetragon's process events for signs of an attacker inside a pod. It prints each finding as a JSON line. With `--quarantine`, it also cuts the pod off from the network.
+
+```text
+Tetragon events ──► detection rules ──► finding (JSON) ──► label pod polrec.io/quarantine=true
+(export log/gRPC)                       high severity only    └► deploy/quarantine.yaml denies all its traffic
+```
+
+```sh
+kubectl apply -f deploy/quarantine.yaml -f deploy/tracingpolicy-sensitive-files.yaml
+kubectl logs -n kube-system ds/tetragon -c export-stdout -f | polrec respond -f -   # report only
+kubectl port-forward -n kube-system ds/tetragon 54321 &
+polrec respond --tetragon localhost:54321 --quarantine                             # act
+```
+
+| Rule | Severity | Fires when |
+| --- | --- | --- |
+| `shell-spawned-by-app` | high | A non-shell process in a container starts a shell. This is typical of remote code execution. |
+| `exec-from-writable-path` | high | A binary runs from `/tmp`, `/var/tmp`, `/dev/shm` or `/run/user`. |
+| `network-tool` | high | `nc`, `ncat`, `socat`, `nmap` or `masscan` runs. |
+| `policy:<name>` | high | A TracingPolicy named `polrec-*` reports an event, e.g. a read of `/etc/shadow` or the service account token. |
+| `exec-into-container` | medium | A process enters the container from outside, such as `kubectl exec`. Kubelet exec probes are ignored. |
+| `package-manager` | medium | `apt`, `apk`, `pip`, ... runs in a running container. |
+
+Only high-severity findings quarantine a pod. Quarantining adds a label and an annotation with the reason. It does not delete or restart the pod, so the pod stays in place for investigation, and its Deployment does not replace it. The quarantine policy uses deny rules, which take precedence over every allow rule, including the ones `generate` writes.
+
+Before trusting it:
+
+- Without `--quarantine` nothing changes. Run in report mode first and tune with `--allow-shell-parent` (e.g. `tini`) and `--exclude-namespace`.
+- Cilium must enforce policy. In policy audit mode the quarantine is only reported.
+- Quarantine stops new traffic. Depending on your Cilium settings, it can also block kubelet health probes, and a failing liveness probe restarts the container.
+- Detection depends on Tetragon reporting pod information, and on `in_init_tree` for `exec-into-container`.
+- `hack/lab.sh tetragon` and `hack/lab.sh attack` run the whole loop in the lab.
+
 ## Development
 
 ```sh
-go test ./...                  # unit, golden-file and Cilium-validation tests
+go test ./...                  # unit, golden-file, fake-API and Cilium-validation tests
 go test ./... -update          # accept changes to testdata/policies.golden.yaml
 ```
 
-Every generated policy in the tests is parsed and validated by Cilium's own `CiliumNetworkPolicy` code, so a policy Cilium would reject fails the build. `testdata/flows.jsonl` holds the sample flows used by the tests.
+Every generated policy in the tests is parsed and validated by Cilium's own `CiliumNetworkPolicy` code, so a policy Cilium would reject fails the build. `testdata/flows.jsonl` and `testdata/tetragon-events.jsonl` hold the sample Hubble flows and Tetragon events used by the tests.

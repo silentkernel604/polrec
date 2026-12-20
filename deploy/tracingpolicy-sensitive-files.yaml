@@ -1,0 +1,31 @@
+# Reports reads and writes of credential files. polrec respond treats
+# events from TracingPolicies named polrec-* as high severity.
+# Based on Tetragon's file monitoring example; check it against the
+# Tetragon version you run.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: polrec-sensitive-files
+spec:
+  kprobes:
+    - call: security_file_permission
+      syscall: false
+      return: true
+      args:
+        - index: 0
+          type: file
+        - index: 1
+          type: int
+      returnArg:
+        index: 0
+        type: int
+      returnArgAction: Post
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values:
+                - /etc/shadow
+                - /etc/sudoers
+                - /root/.ssh
+                - /var/run/secrets/kubernetes.io/serviceaccount

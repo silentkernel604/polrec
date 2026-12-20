@@ -1,0 +1,19 @@
+# Cuts every quarantined pod off from the network. polrec respond
+# --quarantine adds the label; deny rules win over every allow rule,
+# including policies written by polrec generate.
+# Enforced only when Cilium is not in policy audit mode.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: polrec-quarantine
+spec:
+  description: Deny all traffic to and from pods quarantined by polrec respond
+  endpointSelector:
+    matchLabels:
+      polrec.io/quarantine: "true"
+  ingressDeny:
+    - fromEntities:
+        - all
+  egressDeny:
+    - toEntities:
+        - all
